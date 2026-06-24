@@ -1,0 +1,62 @@
+version: "3.8"
+
+services:
+
+  # ── Jaeger (all-in-one: collector + query + UI) ──────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    container_name: jaeger
+    ports:
+      - "16686:16686"   # Jaeger UI  →  open http://localhost:16686
+      - "14250:14250"   # gRPC from otel-collector
+      - "14268:14268"   # HTTP spans (fallback)
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+
+  # ── OpenTelemetry Collector ───────────────────────────────────────────────
+  otel-collector:
+    image: otel/opentelemetry-collector:0.101.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otel/config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC (services send spans here)
+      - "4318:4318"   # OTLP HTTP
+    depends_on:
+      - jaeger
+
+  # ── Order Service (entry point) ───────────────────────────────────────────
+  order-service:
+    build: ./services/order
+    container_name: order-service
+    ports:
+      - "5000:5000"   # hit http://localhost:5000/order to generate a trace
+    depends_on:
+      - otel-collector
+      - payment-service
+      - user-service
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  # ── Payment Service ───────────────────────────────────────────────────────
+  payment-service:
+    build: ./services/payment
+    container_name: payment-service
+    ports:
+      - "5001:5001"
+    depends_on:
+      - otel-collector
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  # ── User Service ─────────────────────────────────────────────────────────
+  user-service:
+    build: ./services/user
+    container_name: user-service
+    ports:
+      - "5002:5002"
+    depends_on:
+      - otel-collector
+    environment:
+      - PYTHONUNBUFFERED=1

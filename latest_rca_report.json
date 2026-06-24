@@ -1,0 +1,66 @@
+{
+  "timestamp": "2026-06-25T00:20:11.329319",
+  "overall_health": "ANOMALY",
+  "services": {
+    "order-service": {
+      "status": "ANOMALY",
+      "anomaly_score": 0.5763775706291199,
+      "bottleneck_score": 0.47083336114883423,
+      "root_cause_score": 0.4947017431259155,
+      "latency": 134.73259375,
+      "error_rate": 0.0625
+    },
+    "user-service": {
+      "status": "ANOMALY",
+      "anomaly_score": 0.5747743248939514,
+      "bottleneck_score": 0.47057127952575684,
+      "root_cause_score": 0.4948206841945648,
+      "latency": 70.51268888888887,
+      "error_rate": 0.0
+    },
+    "payment-service": {
+      "status": "ANOMALY",
+      "anomaly_score": 0.5742212533950806,
+      "bottleneck_score": 0.470564067363739,
+      "root_cause_score": 0.4948430359363556,
+      "latency": 45.388560975609764,
+      "error_rate": 0.2926829268292683
+    }
+  },
+  "anomalies": [
+    {
+      "service": "order-service",
+      "score": 0.5763775706291199,
+      "reason": "Unexpected behavior detected"
+    },
+    {
+      "service": "user-service",
+      "score": 0.5747743248939514,
+      "reason": "Unexpected behavior detected"
+    },
+    {
+      "service": "payment-service",
+      "score": 0.5742212533950806,
+      "reason": "Unexpected behavior detected"
+    }
+  ],
+  "root_causes": [],
+  "bottleneck_warnings": [],
+  "error_summary": {
+    "total_errors": 48,
+    "error_rate": 1.0666666666666667,
+    "affected_services": [
+      "payment-service",
+      "order-service"
+    ]
+  },
+  "slow_trace_summary": {
+    "count": 6,
+    "avg_duration": 513.1795,
+    "services_in_slow_traces": [
+      "order-service",
+      "payment-service",
+      "user-service"
+    ]
+  }
+}

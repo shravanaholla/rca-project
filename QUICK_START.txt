@@ -1,0 +1,371 @@
+LAYER 2: GNN RCA SYSTEM - QUICK REFERENCE GUIDE
+
+This document provides a concise overview and quick start for your Layer 2 GNN system.
+
+================================================================
+WHAT YOU JUST GOT
+================================================================
+
+4 New Python Files:
+
+1. gnn_model.py (230 lines)
+   What: Defines the Graph Neural Network architecture
+   Does: Contains ServiceAnomalyGNN class with:
+     - 2 GCN layers (learn service embeddings)
+     - 1 GAT attention layer (identify root causes)
+     - Autoencoder (detect anomalies)
+     - 3 classification heads (output scores)
+
+2. train_gnn.py (200 lines)
+   What: Training pipeline
+   Does: 
+     - Queries Jaeger API for 100+ historical traces
+     - Extracts metrics (latency, error_rate, spans)
+     - Builds service dependency graph
+     - Trains GNN on "normal" traces
+     - Saves model to trained_gnn_model.pt
+
+3. detect_anomalies.py (350+ lines)
+   What: Real-time anomaly detection engine
+   Does:
+     - Loads trained model
+     - Gets recent traces (last 15 min)
+     - Scores each service with GNN
+     - Generates comprehensive RCA report
+     - Saves to latest_rca_report.json
+
+4. gnn_model.py companion classes:
+   - NormalProfileBuilder: Learns baseline metrics
+   - create_graph_data: Converts traces to PyTorch format
+
+2 Documentation Files:
+- LAYER2_README.md: Comprehensive guide (700+ lines)
+- This file: Quick reference
+
+1 Setup Script:
+- setup_layer2.sh: Automated bash script
+
+1 Requirements File:
+- gnn_requirements.txt: PyTorch dependencies
+
+================================================================
+5-MINUTE QUICK START
+================================================================
+
+Prerequisites:
+  1. docker-compose up    (running in background)
+  2. python generate_traffic.py    (running in another terminal)
+  3. Wait 2-5 minutes for traces to accumulate
+
+Then:
+
+Minute 1-2: Install dependencies
+  pip install -r gnn_requirements.txt
+
+Minute 2-4: Train the model
+  python train_gnn.py
+  
+  Output: "Training complete!"
+
+Minute 4-5: Run anomaly detection
+  python detect_anomalies.py
+  
+  Output: Detailed console report + latest_rca_report.json
+
+Done! Your GNN is now detecting anomalies!
+
+================================================================
+UNDERSTANDING THE DETECTION
+================================================================
+
+The GNN learns 3 things about each service:
+
+1. ANOMALY SCORE (Is this service behaving unusually?)
+   How it works:
+     - Trains on normal traces
+     - Learns "normal latency range" for payment-service = 50-150ms
+     - If current latency = 300ms, anomaly detected!
+   
+   Values:
+     - 0.0 = definitely normal
+     - 0.5 = suspicious
+     - 1.0 = definitely anomaly
+
+2. ROOT CAUSE SCORE (Is this service causing failures?)
+   How it works:
+     - Uses graph structure (who calls whom)
+     - If order-service calls payment-service
+     - And payment-service has errors
+     - Then payment-service is likely root cause
+     - Order-service is just a symptom
+   
+   Values:
+     - 0.0 = not responsible
+     - 0.5 = possibly involved
+     - 1.0 = definitely the culprit
+
+3. BOTTLENECK SCORE (Will this service block others?)
+   How it works:
+     - High latency + high error rate = bottleneck
+     - If payment-service takes 300ms
+     - Order-service must wait for it
+     - Order-service then becomes slow too
+   
+   Values:
+     - 0.0 = not a bottleneck
+     - 0.5 = starting to bottleneck
+     - 1.0 = severe bottleneck
+
+================================================================
+EXAMPLE SCENARIO
+================================================================
+
+You have:
+- order-service: 250ms latency, 2% errors (anomaly=0.1, root_cause=0.05, bottleneck=0.2)
+- payment-service: 300ms latency, 15% errors (anomaly=0.8, root_cause=0.85, bottleneck=0.75)
+- user-service: 100ms latency, 1% errors (anomaly=0.05, root_cause=0.02, bottleneck=0.1)
+
+Interpretation:
+
+GNN says: "PROBLEM DETECTED"
+
+"Payment-service is the issue because:"
+1. Its anomaly_score=0.8 (way different from normal)
+2. Its root_cause_score=0.85 (highly likely this caused the failure)
+3. Its bottleneck_score=0.75 (it's blocking order-service)
+
+"What's happening:"
+- Payment gateway is overloaded
+- 15% of payments are failing
+- This causes order-service to fail
+- User-service is fine
+- The root cause is in payment-service
+
+"What to do:"
+- Fix payment-service
+- Restart it or allocate more resources
+- Once payment is fixed, everything else recovers
+
+================================================================
+RUNNING IT REPEATEDLY
+================================================================
+
+One-off run:
+  python train_gnn.py        (trains on past data)
+  python detect_anomalies.py (analyzes current state)
+
+Continuous monitoring (every 5 minutes):
+  
+  Create a script called "monitor.py":
+  
+  ```python
+  import subprocess
+  import time
+  from datetime import datetime
+  
+  while True:
+      print(f"\n{datetime.now()}: Running anomaly detection...")
+      subprocess.run(["python", "detect_anomalies.py"])
+      time.sleep(300)  # 5 minutes
+  ```
+  
+  Then run:
+  python monitor.py
+
+Cron job (Linux/Mac):
+  
+  */5 * * * * cd /path/to/rca-project && python detect_anomalies.py >> rca.log 2>&1
+
+Windows Task Scheduler:
+  
+  Create a batch file:
+  ```
+  cd C:\Users\tarun\OneDrive\Documents\rca-project
+  python detect_anomalies.py
+  ```
+  Schedule to run every 5 minutes
+
+================================================================
+INTERPRETING JSON OUTPUT
+================================================================
+
+After running detect_anomalies.py, check latest_rca_report.json:
+
+Key fields:
+
+"overall_health": 
+  - "HEALTHY" = no problems
+  - "ANOMALY" = something unusual
+  - "ROOT CAUSE IDENTIFIED" = problem source found
+  - "WARNING" = bottleneck detected
+
+"services": {service_name: details}
+  - "status": NORMAL or ANOMALY
+  - "anomaly_score": 0-1
+  - "root_cause_score": 0-1
+  - "bottleneck_score": 0-1
+  - "latency": current latency in ms
+  - "error_rate": current error percentage
+
+"anomalies": [list of detected anomalies]
+  - If this list is empty, system is healthy
+  - If not empty, something is wrong
+
+"root_causes": [list of likely problem sources]
+  - Focus on fixing services here
+  - Sort by score (higher = more likely)
+
+"bottleneck_warnings": [services that are bottlenecks]
+  - These services need attention
+  - Scale them or optimize
+
+"error_summary": 
+  - "total_errors": how many failed requests
+  - "error_rate": percentage that failed
+  - "affected_services": which services had errors
+
+"slow_trace_summary":
+  - "count": how many traces took >500ms
+  - "avg_duration": average slow trace duration
+  - "services_in_slow_traces": which services appear in slow traces
+
+================================================================
+TROUBLESHOOTING
+================================================================
+
+Problem: "ModuleNotFoundError: No module named 'torch'"
+Solution: 
+  pip install -r gnn_requirements.txt
+
+Problem: "No traces found in Jaeger"
+Solution:
+  - Ensure docker-compose up is running
+  - Ensure python generate_traffic.py is running
+  - Wait 2+ minutes for traces to accumulate
+  - Check http://localhost:16686 manually
+
+Problem: "Connection refused - is Jaeger running?"
+Solution:
+  - Check: curl http://localhost:16686
+  - If fails, run: docker-compose up
+
+Problem: Model keeps showing all services as normal
+Solution:
+  - The model learned correctly!
+  - Your system is healthy
+  - This is expected for a well-functioning system
+  - To see anomalies:
+    * Stop a service to cause failure
+    * The model will immediately detect anomalies
+
+Problem: Too many false positives (everything flagged as anomaly)
+Solution:
+  - Lower thresholds in detect_anomalies.py:
+    * Change: anomaly_threshold = 0.5 to 0.7
+    * Change: bottleneck_threshold = 0.6 to 0.8
+
+Problem: Not detecting anomalies when they should be there
+Solution:
+  - Increase sensitivity in detect_anomalies.py:
+    * Change: anomaly_threshold = 0.5 to 0.3
+    * Change: bottleneck_threshold = 0.6 to 0.4
+
+================================================================
+ADVANCED: INTERPRETING TRACE PATTERNS
+================================================================
+
+Pattern 1: Steady-state latency increase across all services
+  Cause: System load increase
+  Solution: Scale up services or reduce traffic
+
+Pattern 2: One service latency spikes, others follow
+  Cause: Bottleneck cascade
+  Solution: Fix the slow service, others recover
+
+Pattern 3: Periodic anomalies at regular intervals
+  Cause: Scheduled batch job, backup process, etc.
+  Solution: Expected behavior, adjust thresholds
+
+Pattern 4: Random errors without latency increase
+  Cause: Transient network issues, timeouts, etc.
+  Solution: Implement retry logic
+
+Pattern 5: High error rate with low latency
+  Cause: Service is rejecting requests quickly
+  Solution: Understand why service is rejecting (limits, configuration)
+
+================================================================
+FILES QUICK REFERENCE
+================================================================
+
+File                  Size      Purpose
+------              ------    --------
+gnn_model.py         230 L    GNN architecture + helper classes
+train_gnn.py         200 L    Training pipeline
+detect_anomalies.py  350+ L   Inference + RCA report generation
+gnn_requirements.txt 6 L      Dependencies
+LAYER2_README.md     700+ L   Comprehensive documentation
+
+Generated files (created by running scripts):
+- trained_gnn_model.pt    (trained weights, ~5MB)
+- normal_baseline.pkl     (baseline metrics, ~1KB)
+- latest_rca_report.json  (latest analysis report, ~5KB)
+
+================================================================
+MOVING TO LAYER 3
+================================================================
+
+Once you have Layer 2 working, you can build Layer 3 features:
+
+Layer 3 Option 1: Automated Alerts
+  - Read latest_rca_report.json
+  - Send Slack/Discord message when anomaly detected
+  - Include RCA details in alert
+
+Layer 3 Option 2: Automated Remediation
+  - When payment-service anomaly detected -> restart it
+  - When bottleneck detected -> scale service
+  - Automatic incident response
+
+Layer 3 Option 3: Predictive Analytics
+  - Train another model to predict when services will fail
+  - Proactive warnings instead of reactive detection
+
+Layer 3 Option 4: Dashboard
+  - Real-time visualization of GNN scores
+  - Historical trends
+  - Comparative analysis
+
+================================================================
+KEY CONCEPTS RECAP
+================================================================
+
+GNN = Graph Neural Network
+  - Learns patterns in service dependency graphs
+  - Understands which service impacts which
+
+Anomaly = Behavior different from normal
+  - Normal: payment-service latency 50-150ms
+  - Anomaly: payment-service latency 300ms
+
+Root Cause = Service causing the problem
+  - If payment fails, payment-service = root cause
+  - If order fails but user/payment fail too = cascade
+
+Bottleneck = Service blocking others
+  - If payment-service is slow, order-service waits
+  - Order-service then becomes slow
+
+RCA = Root Cause Analysis
+  - Finding which service caused the problem
+  - GNN automates this process
+
+Baseline = What "normal" looks like
+  - Learned from historical successful traces
+  - Used to detect deviations
+
+Threshold = Sensitivity level
+  - Lower threshold = more sensitive (more alerts)
+  - Higher threshold = less sensitive (fewer alerts)
+
+================================================================
