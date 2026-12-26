@@ -1,0 +1,16 @@
+.git
+.github
+__pycache__
+*.pyc
+*.pyo
+.env
+.venv
+venv
+*.md
+*.txt
+!requirements*.txt
+!gnn_requirements.txt
+*.csv
+latest_rca_report.json
+setup_layer2.sh
+DATASETS_GUIDE.py

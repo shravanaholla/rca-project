@@ -1,0 +1,14 @@
+{$DOMAIN} {
+	# Layer 2 GNN RCA API
+	handle_path /rca/* {
+		reverse_proxy rca-service:8000
+	}
+
+	# Order service entry point
+	handle_path /api/* {
+		reverse_proxy order-service:5000
+	}
+
+	# Jaeger UI (default)
+	reverse_proxy jaeger:16686
+}

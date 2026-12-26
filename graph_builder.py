@@ -1,9 +1,10 @@
+import os
 import requests
 import numpy as np
 from collections import defaultdict
 
-JAEGER_URL = "http://localhost:16686"
-SERVICES = ["order-service", "payment-service", "user-service"]
+JAEGER_URL = os.getenv("JAEGER_URL", "http://localhost:16686").rstrip("/")
+SERVICES = [s.strip() for s in os.getenv("SERVICES", "order-service,payment-service,user-service").split(",") if s.strip()]
 
 def get_traces(service, limit=100):
     resp = requests.get(f"{JAEGER_URL}/api/traces", params={

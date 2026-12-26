@@ -18,6 +18,9 @@ class ServiceAnomalyGNN(nn.Module):
     def __init__(self, num_node_features=3, hidden_dim=64):
         super(ServiceAnomalyGNN, self).__init__()
         
+        # Residual projection preserves node-specific signals against GNN over-smoothing
+        self.self_proj = nn.Linear(num_node_features, hidden_dim)
+        
         # GCN layers for learning service embeddings
         self.gcn1 = GCNConv(num_node_features, hidden_dim)
         self.gcn2 = GCNConv(hidden_dim, hidden_dim)
@@ -66,33 +69,37 @@ class ServiceAnomalyGNN(nn.Module):
         - bottleneck_scores: likelihood each service will be bottleneck [0, 1]
         """
         
+        # Keep raw node signal via residual projection (prevents over-smoothing on small graphs)
+        x_raw = x
+        x_self = F.relu(self.self_proj(x_raw))
+        
         # Graph convolution layers
-        x = self.gcn1(x, edge_index)
+        x = self.gcn1(x_raw, edge_index)
         x = F.relu(x)
         x = F.dropout(x, p=0.2, training=self.training)
         
         x = self.gcn2(x, edge_index)
-        x = F.relu(x)
+        x = F.relu(x) + x_self
         
-        # Attention layer for root cause identification
+        # Attention layer for root cause identification (contrasts self vs neighborhood)
         x_attn = self.gat(x, edge_index)
         
         # Anomaly detection via autoencoder
         encoded = self.encoder(x)
         reconstructed = self.decoder(encoded)
         
-        # Anomaly score: how well can we reconstruct this node's representation?
-        # Low reconstruction error = normal, high reconstruction error = anomaly
+        # Anomaly score: map reconstruction error from [0, inf) -> [0, 1)
+        # 0 reconstruction error = 0.0 (normal); higher error approaches 1.0 (anomalous)
         reconstruction_error = torch.norm(x - reconstructed, p=2, dim=1, keepdim=True)
-        anomaly_scores = torch.sigmoid(reconstruction_error)
+        anomaly_scores = 1.0 - torch.exp(-reconstruction_error)
         
-        # Root cause identification: combine GCN and attention
-        combined = torch.cat([x, x_attn], dim=1)
+        # Root cause identification: contrast node's own signal against attention context
+        combined = torch.cat([x_self, x_attn], dim=1)
         root_cause_logits = self.root_cause_head(combined)
         root_cause_scores = torch.sigmoid(root_cause_logits)
         
-        # Bottleneck prediction: services with high latency + high error rate = bottleneck
-        bottleneck_logits = self.bottleneck_head(x)
+        # Bottleneck prediction: focus on node-specific latency/resource pressure
+        bottleneck_logits = self.bottleneck_head(x_self)
         bottleneck_scores = torch.sigmoid(bottleneck_logits)
         
         return {

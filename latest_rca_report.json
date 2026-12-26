@@ -1,62 +1,60 @@
 {
-  "timestamp": "2026-06-25T00:20:11.329319",
-  "overall_health": "ANOMALY",
+  "timestamp": "2026-12-25T19:08:07.421838",
+  "overall_health": "ROOT CAUSE IDENTIFIED",
   "services": {
-    "order-service": {
-      "status": "ANOMALY",
-      "anomaly_score": 0.5763775706291199,
-      "bottleneck_score": 0.47083336114883423,
-      "root_cause_score": 0.4947017431259155,
-      "latency": 134.73259375,
-      "error_rate": 0.0625
-    },
     "user-service": {
-      "status": "ANOMALY",
-      "anomaly_score": 0.5747743248939514,
-      "bottleneck_score": 0.47057127952575684,
-      "root_cause_score": 0.4948206841945648,
-      "latency": 70.51268888888887,
+      "status": "NORMAL",
+      "anomaly_score": 0.24294108152389526,
+      "bottleneck_score": 0.04986128211021423,
+      "root_cause_score": 0.0008860501111485064,
+      "latency": 103.08267333333333,
       "error_rate": 0.0
     },
     "payment-service": {
-      "status": "ANOMALY",
-      "anomaly_score": 0.5742212533950806,
-      "bottleneck_score": 0.470564067363739,
-      "root_cause_score": 0.4948430359363556,
-      "latency": 45.388560975609764,
-      "error_rate": 0.2926829268292683
+      "status": "NORMAL",
+      "anomaly_score": 0.4207605719566345,
+      "bottleneck_score": 0.001214784337207675,
+      "root_cause_score": 0.9476948380470276,
+      "latency": 50.8988838028169,
+      "error_rate": 0.16901408450704225
+    },
+    "order-service": {
+      "status": "NORMAL",
+      "anomaly_score": 0.37817221879959106,
+      "bottleneck_score": 0.8113884329795837,
+      "root_cause_score": 0.006647598929703236,
+      "latency": 157.96695465393793,
+      "error_rate": 0.03818615751789976
     }
   },
-  "anomalies": [
-    {
-      "service": "order-service",
-      "score": 0.5763775706291199,
-      "reason": "Unexpected behavior detected"
-    },
-    {
-      "service": "user-service",
-      "score": 0.5747743248939514,
-      "reason": "Unexpected behavior detected"
-    },
+  "anomalies": [],
+  "root_causes": [
     {
       "service": "payment-service",
-      "score": 0.5742212533950806,
-      "reason": "Unexpected behavior detected"
+      "score": 0.9476948380470276,
+      "likely_cause": "This service is likely the root cause of failures"
     }
   ],
-  "root_causes": [],
-  "bottleneck_warnings": [],
+  "bottleneck_warnings": [
+    {
+      "service": "order-service",
+      "score": 0.8113884329795837,
+      "latency": 157.96695465393793,
+      "error_rate": 0.03818615751789976
+    }
+  ],
   "error_summary": {
-    "total_errors": 48,
-    "error_rate": 1.0666666666666667,
+    "total_errors": 64,
+    "affected_trace_count": 16,
+    "error_rate": 0.16,
     "affected_services": [
       "payment-service",
       "order-service"
     ]
   },
   "slow_trace_summary": {
-    "count": 6,
-    "avg_duration": 513.1795,
+    "count": 30,
+    "avg_duration": 610.3732,
     "services_in_slow_traces": [
       "order-service",
       "payment-service",

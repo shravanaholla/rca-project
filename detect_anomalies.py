@@ -1,3 +1,4 @@
+import os
 import requests
 import torch
 import pickle
@@ -8,10 +9,11 @@ import json
 
 from gnn_model import ServiceAnomalyGNN, create_graph_data
 
-JAEGER_URL = "http://localhost:16686"
-SERVICES = ["order-service", "payment-service", "user-service"]
-MODEL_PATH = "trained_gnn_model.pt"
-BASELINE_PATH = "normal_baseline.pkl"
+JAEGER_URL = os.getenv("JAEGER_URL", "http://localhost:16686").rstrip("/")
+SERVICES = [s.strip() for s in os.getenv("SERVICES", "order-service,payment-service,user-service").split(",") if s.strip()]
+MODEL_PATH = os.getenv("MODEL_PATH", "trained_gnn_model.pt")
+BASELINE_PATH = os.getenv("BASELINE_PATH", "normal_baseline.pkl")
+REPORT_PATH = os.getenv("REPORT_PATH", "latest_rca_report.json")
 
 class RCADetector:
     """
@@ -36,13 +38,18 @@ class RCADetector:
         self.graph_data = checkpoint['graph_data']
         self.idx_to_service = self.graph_data.idx_to_service
         self.service_to_idx = self.graph_data.service_to_idx
+        self.thresholds = checkpoint.get('thresholds', {
+            'anomaly': 0.5,
+            'root_cause': 0.5,
+            'bottleneck': 0.6,
+        })
         
         print("RCA Detector loaded successfully")
         print(f"Services: {list(self.idx_to_service.values())}")
     
     def get_recent_traces(self, lookback="15m", limit=50):
-        """Get recent traces from Jaeger"""
-        all_traces = []
+        """Get recent traces from Jaeger, deduplicated by traceID."""
+        traces_by_id = {}
         for service in SERVICES:
             try:
                 resp = requests.get(f"{JAEGER_URL}/api/traces", params={
@@ -51,20 +58,29 @@ class RCADetector:
                     "lookback": lookback
                 }, timeout=5)
                 traces = resp.json().get("data", [])
-                all_traces.extend(traces)
+                for trace in traces:
+                    tid = trace.get("traceID")
+                    if tid and tid not in traces_by_id:
+                        traces_by_id[tid] = trace
             except Exception as e:
                 print(f"Error querying Jaeger: {e}")
         
-        return all_traces
+        return list(traces_by_id.values())
     
     def extract_trace_metrics(self, traces):
-        """Extract metrics from recent traces"""
-        node_features = defaultdict(lambda: {"latencies": [], "errors": 0, "total": 0})
+        """Extract metrics from recent unique traces"""
+        node_features = defaultdict(lambda: {
+            "latencies": [],
+            "errors": 0,
+            "total": 0,
+            "trace_ids": set()
+        })
         edges = set()
         error_traces = []
         slow_traces = []
         
         for trace in traces:
+            trace_id = trace.get("traceID")
             # Calculate trace duration from span start times and durations
             span_ends = []
             for s in trace["spans"]:
@@ -79,7 +95,6 @@ class RCADetector:
             
             spans_by_id = {s["spanID"]: s for s in trace["spans"]}
             processes = trace.get("processes", {})
-            has_error = False
             
             for span in trace["spans"]:
                 # Get service name from processID -> processes mapping
@@ -93,12 +108,13 @@ class RCADetector:
                 
                 node_features[svc_name]["latencies"].append(duration_ms)
                 node_features[svc_name]["total"] += 1
+                if trace_id is not None:
+                    node_features[svc_name]["trace_ids"].add(trace_id)
                 
                 # Check for errors
                 for tag in span.get("tags", []):
                     if tag["key"] == "error" and tag["value"] == True:
                         node_features[svc_name]["errors"] += 1
-                        has_error = True
                         error_traces.append({
                             'trace_id': trace["traceID"],
                             'service': svc_name,
@@ -121,32 +137,33 @@ class RCADetector:
             
             # Track slow traces
             if trace_duration > 500:
-                # Get services in slow trace safely
-                trace_services = []
+                # Get unique services in slow trace safely
+                trace_services = set()
                 for s in trace["spans"]:
                     proc_id = s.get("processID")
                     if proc_id and proc_id in processes:
                         proc = processes[proc_id]
-                        trace_services.append(proc.get("serviceName", "unknown"))
+                        trace_services.add(proc.get("serviceName", "unknown"))
                 
                 slow_traces.append({
                     'trace_id': trace["traceID"],
                     'duration': trace_duration,
-                    'services': trace_services
+                    'services': sorted(trace_services)
                 })
         
-        # Convert to feature matrix
+        # Convert to feature matrix (matching train_gnn.py normalization)
         feature_matrix = {}
         for svc, data in node_features.items():
             if data["total"] == 0:
                 continue
             
-            avg_latency = np.mean(data["latencies"]) if data["latencies"] else 0
-            error_rate = data["errors"] / data["total"] if data["total"] > 0 else 0
-            avg_spans = len(data["latencies"]) / max(data["total"], 1)
+            avg_latency = float(np.mean(data["latencies"])) if data["latencies"] else 0.0
+            error_rate = data["errors"] / data["total"] if data["total"] > 0 else 0.0
+            num_traces = max(len(data["trace_ids"]), 1)
+            avg_spans = data["total"] / num_traces
             
             normalized_latency = min(avg_latency / 500.0, 1.0)
-            normalized_spans = min(avg_spans / 5.0, 1.0)
+            normalized_spans = min(avg_spans / 10.0, 1.0)
             
             feature_matrix[svc] = [normalized_latency, error_rate, normalized_spans]
         
@@ -198,8 +215,9 @@ class RCADetector:
         print("ANOMALY DETECTION RESULTS")
         print("=" * 70)
         
-        anomaly_threshold = 0.5
-        bottleneck_threshold = 0.6
+        anomaly_threshold = self.thresholds.get('anomaly', 0.5)
+        root_cause_threshold = self.thresholds.get('root_cause', 0.5)
+        bottleneck_threshold = self.thresholds.get('bottleneck', 0.6)
         
         results = {
             'timestamp': datetime.now().isoformat(),
@@ -242,7 +260,7 @@ class RCADetector:
                 print(f"  Status: NORMAL (anomaly score: {anomaly_score:.3f})")
             
             # Check for root cause
-            if root_cause_score > anomaly_threshold:
+            if root_cause_score > root_cause_threshold:
                 results['root_causes'].append({
                     'service': service,
                     'score': root_cause_score,
@@ -284,13 +302,18 @@ class RCADetector:
                 error_by_service[error_trace['service']].append(error_trace)
             
             for service, errors in error_by_service.items():
-                print(f"\n{service}: {len(errors)} errors detected")
-                for error in errors[:3]:  # Show first 3
+                unique_by_trace = {}
+                for error in errors:
+                    unique_by_trace.setdefault(error['trace_id'], error)
+                print(f"\n{service}: {len(errors)} error span(s) across {len(unique_by_trace)} trace(s)")
+                for error in list(unique_by_trace.values())[:3]:  # Show first 3 unique traces
                     print(f"  Trace {error['trace_id']}: duration={error['duration']:.0f}ms")
             
+            unique_error_traces = {e['trace_id'] for e in error_traces}
             results['error_summary'] = {
                 'total_errors': len(error_traces),
-                'error_rate': len(error_traces) / max(len(traces), 1),
+                'affected_trace_count': len(unique_error_traces),
+                'error_rate': len(unique_error_traces) / max(len(traces), 1),
                 'affected_services': list(error_by_service.keys())
             }
         
@@ -307,8 +330,8 @@ class RCADetector:
             
             results['slow_trace_summary'] = {
                 'count': len(slow_traces),
-                'avg_duration': np.mean([t['duration'] for t in slow_traces]),
-                'services_in_slow_traces': list(set([s for t in slow_traces for s in t['services']]))
+                'avg_duration': float(np.mean([t['duration'] for t in slow_traces])),
+                'services_in_slow_traces': sorted(set(s for t in slow_traces for s in t['services']))
             }
         
         # Overall Health
@@ -348,10 +371,10 @@ def main():
         results = detector.detect_anomalies()
         
         # Save results to file
-        with open('latest_rca_report.json', 'w') as f:
+        with open(REPORT_PATH, 'w') as f:
             json.dump(results, f, indent=2)
         
-        print("\nReport saved to latest_rca_report.json")
+        print(f"\nReport saved to {REPORT_PATH}")
         
     except FileNotFoundError as e:
         print(f"Error: {e}")

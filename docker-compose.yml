@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
 
   # ── Jaeger (all-in-one: collector + query + UI) ──────────────────────────

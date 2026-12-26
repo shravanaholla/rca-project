@@ -1,0 +1,28 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000 \
+    MODEL_PATH=/data/trained_gnn_model.pt \
+    BASELINE_PATH=/data/normal_baseline.pkl \
+    REPORT_PATH=/data/latest_rca_report.json \
+    SEED_DIR=/app/seed
+
+WORKDIR /app
+
+COPY requirements-rca.txt .
+RUN pip install --no-cache-dir "torch==2.15.0" --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir -r requirements-rca.txt
+
+COPY gnn_model.py train_gnn.py detect_anomalies.py rca_service.py generate_traffic.py ./
+COPY trained_gnn_model.pt normal_baseline.pkl /app/seed/
+
+RUN mkdir -p /data
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+
+# Single worker with threads keeps the model lock & background scheduler unified in one process
+CMD ["sh", "-c", "exec gunicorn -b 0.0.0.0:${PORT} -w 1 --threads 4 --timeout 180 rca_service:app"]

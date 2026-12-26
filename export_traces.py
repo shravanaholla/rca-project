@@ -1,3 +1,4 @@
+import os
 import requests
 import pandas as pd
 import json
@@ -9,8 +10,8 @@ Export Jaeger traces to CSV for training
 This converts Jaeger API data into a pandas DataFrame suitable for analysis
 """
 
-JAEGER_URL = "http://localhost:16686"
-SERVICES = ["order-service", "payment-service", "user-service"]
+JAEGER_URL = os.getenv("JAEGER_URL", "http://localhost:16686").rstrip("/")
+SERVICES = [s.strip() for s in os.getenv("SERVICES", "order-service,payment-service,user-service").split(",") if s.strip()]
 
 def export_traces_to_csv(output_file="traces_dataset.csv", limit=500, lookback="24h"):
     """
